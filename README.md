@@ -2,9 +2,9 @@
 
 _Sensitive SSH keys knock before use._
 
-The `rust-v5` preview supports SSH login with a browser-generated key. Open the key icon, create a key, copy its public
-key into the target account's `authorized_keys`, then reload the same site in the same browser profile. Sensitive keys
-prompt on every login. If no key is available or the server rejects it, OpenSSH can ask for a password.
+WeTTY Knock supports SSH login with a browser-generated key. Open the key icon, create a key, copy its public key into
+the target account's `authorized_keys`, then reload the same site in the same browser profile. Sensitive keys prompt on
+every login. If no key is available or the server rejects it, OpenSSH can ask for a password.
 
 Set `--ssh-auth=browser-key` with a fixed SSH host and username, one exact HTTPS origin via `--allowed-origin`, and
 either `--known-hosts=browser` or an absolute path to a mounted trusted file. This mode uses WebSockets.
@@ -50,11 +50,16 @@ authentication attempt limit may prevent SSH from trying every key or reaching p
 **Upstream project:** [WeTTY](https://github.com/butlerx/wetty), originally created by
 [Krishna Srinivas](https://github.com/krishnasrinivas) and maintained by [Cian Butler](https://github.com/butlerx).
 
-## Testing the Rust preview
+## Docker releases
 
-Use `ghcr.io/der-jan/wetty-knock:rust-v5-preview` on a Linux AMD64 test server. The
+Use `ghcr.io/der-jan/wetty-knock:5.0.0-knock.1` on Linux AMD64. The
 [Traefik Compose example](containers/compose.traefik.yaml) uses that image. Set the SSH target and allowed browser
 origin for your test server. A TLS deployment needs the HTTPS origin.
+
+Release tags follow `v<upstream-version>-knock.<revision>`. Update `package.json` and `.release-please-manifest.json`,
+then push to `rust-v5`. After the Rust preview workflow succeeds, push the matching Git tag on that commit. The release
+workflow promotes the tested `sha-<commit>` image to the version without the leading `v`. The rolling `rust-v5-preview`
+tag remains available for testing.
 
 The [root Compose example](compose.yaml) includes a demo SSH server and an NGINX proxy. It also exposes WeTTY directly
 at `http://localhost:3000/wetty/` for a local test.

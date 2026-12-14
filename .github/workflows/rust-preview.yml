@@ -27,7 +27,9 @@ jobs:
           file: containers/wetty/Dockerfile
           load: true
           tags: ghcr.io/der-jan/wetty-knock:rust-v5-preview
-          labels: org.opencontainers.image.source=https://github.com/Der-Jan/wetty-knock
+          labels: |
+            org.opencontainers.image.source=https://github.com/Der-Jan/wetty-knock
+            org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Verify native server starts
@@ -42,4 +44,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish preview
-        run: docker push ghcr.io/der-jan/wetty-knock:rust-v5-preview
+        env:
+          IMAGE: ghcr.io/der-jan/wetty-knock
+        run: |-
+          docker tag "$IMAGE:rust-v5-preview" "$IMAGE:sha-$GITHUB_SHA"
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+          docker push "$IMAGE:rust-v5-preview"
