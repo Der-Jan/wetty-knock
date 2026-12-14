@@ -32,9 +32,9 @@ jobs:
           cache-to: type=gha,mode=max
       - name: Verify native server starts
         run: |-
-          docker run -d --name wetty-preview -p 127.0.0.1:3000:3000 ghcr.io/der-jan/wetty-knock:rust-v5-preview
+          docker run -d --name wetty-preview --user 1000:1000 -p 127.0.0.1:3000:3000 ghcr.io/der-jan/wetty-knock:rust-v5-preview
           trap 'docker logs wetty-preview; docker rm -f wetty-preview' EXIT
-          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3000/ -o /tmp/wetty-preview.html
+          curl --retry 15 --retry-all-errors --retry-delay 1 --max-time 3 -fsS http://127.0.0.1:3000/ -o /tmp/wetty-preview.html
           grep -F 'WeTTY Knock' /tmp/wetty-preview.html
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
