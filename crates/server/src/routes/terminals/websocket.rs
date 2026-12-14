@@ -48,7 +48,7 @@ enum End {
 async fn run(socket: WebSocket, state: Arc<AppState>, mut connection: Connection) {
     let ssh = state.sessions().ssh();
     let mut agent = if ssh.auth == "browser-key" {
-        let Ok(agent) = Agent::bind(ssh.browser_agent_forwarding) else {
+        let Ok(agent) = Agent::bind(ssh.browser_agent_forwarding, ssh.host_helper.is_some()) else {
             tracing::error!("could not create the browser login agent");
             return;
         };

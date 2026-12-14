@@ -18,6 +18,7 @@ import {
   type ServerToClientEvents,
 } from '../../protocol/messages.js';
 
+import { answerHostRequest } from './auth/hostSession';
 import { loginAgent } from './auth/login';
 
 export type TransportMode = 'auto' | 'websocket' | 'sse';
@@ -142,9 +143,10 @@ function openWebSocket(url: string, env: TransportEnvironment, handlers: Channel
   const socket = new env.WebSocket(url);
   socket.binaryType = 'arraybuffer';
   const lifetime = new AbortController();
-  const login = loginAgent((message) => {
+  const sendAgent = (message: string) => {
     if (!closed && socket.readyState === env.WebSocket.OPEN) socket.send(message);
-  }, lifetime.signal);
+  };
+  const login = loginAgent(sendAgent, lifetime.signal);
   const decoder = new TextDecoder();
   socket.addEventListener('open', () => {
     if (closed) return;
@@ -154,6 +156,12 @@ function openWebSocket(url: string, env: TransportEnvironment, handlers: Channel
   socket.addEventListener('message', (event: MessageEvent<unknown>) => {
     if (closed) return;
     if (typeof event.data === 'string') {
+      if (/"type"\s*:\s*"ssh-host"/.test(event.data)) {
+        void answerHostRequest(event.data, sendAgent, lifetime.signal).catch(() => {
+          socket.close();
+        });
+        return;
+      }
       if (
         event.data.includes('"ssh-login"') ||
         event.data.includes('"ssh-forward"') ||

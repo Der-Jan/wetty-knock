@@ -43,6 +43,9 @@ impl CommandConfig {
             let mut fixed = self.clone();
             fixed.ssh.auth = "publickey,password,keyboard-interactive".into();
             let user = self.ssh.user.as_deref().unwrap_or_default();
+            if self.ssh.known_hosts == "browser" {
+                fixed.ssh.known_hosts = "none".into();
+            }
             let mut args = fixed.ssh_command(&Connection::default(), user);
             let path = connection.login_agent.as_deref().unwrap_or("none");
             args.splice(
@@ -69,6 +72,21 @@ impl CommandConfig {
                     "UpdateHostKeys=no".into(),
                 ],
             );
+            if let Some(helper) = &self.ssh.host_helper {
+                args.splice(
+                    1..1,
+                    [
+                        "-o".into(),
+                        format!("KnownHostsCommand={helper} {path}.hosts %I %H %t %K"),
+                        "-o".into(),
+                        "CheckHostIP=no".into(),
+                        "-o".into(),
+                        "VerifyHostKeyDNS=no".into(),
+                        "-o".into(),
+                        "HostKeyAlgorithms=-*-cert-v01@openssh.com,sk-*".into(),
+                    ],
+                );
+            }
             return Plan::Ready(args);
         }
         if !self.force_ssh && is_root && is_localhost(&self.ssh.host) {
@@ -180,6 +198,7 @@ mod tests {
                 browser_agent_forwarding: false,
                 port: 22,
                 known_hosts: "/dev/null".into(),
+                host_helper: None,
                 allow_remote_hosts: false,
                 allow_remote_command: false,
                 pass: None,

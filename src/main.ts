@@ -77,7 +77,7 @@ const yargsInstance = yargs(hideBin(process.argv))
     type: 'boolean',
   })
   .option('known-hosts', {
-    description: 'path to known hosts file',
+    description: 'known hosts file path or browser for browser-key sessions',
     type: 'string',
   })
   .option('base', {

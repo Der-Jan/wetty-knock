@@ -7,7 +7,17 @@ key into the target account's `authorized_keys`, then reload the same site in th
 prompt on every login. If no key is available or the server rejects it, OpenSSH can ask for a password.
 
 Set `--ssh-auth=browser-key` with a fixed SSH host and username, one exact HTTPS origin via `--allowed-origin`, and
-`--known-hosts` pointing to a mounted trusted file. This mode uses WebSockets.
+either `--known-hosts=browser` or an absolute path to a mounted trusted file. This mode uses WebSockets.
+
+### Verifying the SSH server
+
+With `--known-hosts=browser`, compare the fingerprint in the first connection dialog with the server administrator's
+copy before choosing **Trust and connect**. The browser saves the public host key for that hostname and port in
+IndexedDB. Trust is specific to the browser profile and site. A previously mounted file is not imported.
+
+If the key changes, the dialog shows both fingerprints and blocks login, including password login. Verify the change
+independently before typing the complete new fingerprint to replace the saved key. **Cancel** preserves the previous
+key. Clearing site data removes both host trust and browser SSH keys.
 
 ### Browser agent forwarding
 

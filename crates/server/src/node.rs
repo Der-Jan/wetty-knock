@@ -155,7 +155,7 @@ fn validate_browser_agent(
     server: &ServerOptions,
 ) -> std::result::Result<(), ConfigError> {
     let browser_agent_forwarding = ssh.browser_agent_forwarding.unwrap_or(false);
-    if browser_agent_forwarding && ssh.auth != "browser-key" {
+    if (browser_agent_forwarding || ssh.known_hosts == "browser") && ssh.auth != "browser-key" {
         return Err(ConfigError::BrowserKey);
     }
     if ssh.auth == "browser-key" {
@@ -174,13 +174,33 @@ fn validate_browser_agent(
             || ssh.pass.is_some()
             || ssh.config.is_some()
             || ssh.key.is_some()
-            || !std::path::Path::new(&ssh.known_hosts).is_absolute()
-            || !std::path::Path::new(&ssh.known_hosts).is_file()
+            || (ssh.known_hosts != "browser"
+                && (!std::path::Path::new(&ssh.known_hosts).is_absolute()
+                    || !std::path::Path::new(&ssh.known_hosts).is_file()))
         {
             return Err(ConfigError::BrowserKey);
         }
     }
     Ok(())
+}
+
+fn known_hosts_helper(build_dir: &str) -> std::result::Result<String, ConfigError> {
+    let path = PathBuf::from(build_dir).join("server/knownHostsHelper.js");
+    if !path.is_absolute() || !path.is_file() {
+        return Err(ConfigError::BrowserKey);
+    }
+    let node = std::env::current_exe().map_err(|_| ConfigError::BrowserKey)?;
+    let quote = |path: &std::path::Path| {
+        format!(
+            "\"{}\"",
+            path.display()
+                .to_string()
+                .replace('%', "%%")
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+        )
+    };
+    Ok(format!("{} {}", quote(&node), quote(&path)))
 }
 
 fn start_config(options: StartOptions) -> std::result::Result<StartConfig, ConfigError> {
@@ -221,6 +241,9 @@ fn start_config(options: StartOptions) -> std::result::Result<StartConfig, Confi
         }
         _ => server.allowed_origins,
     };
+    let host_helper = (ssh.known_hosts == "browser")
+        .then(|| known_hosts_helper(&build_dir))
+        .transpose()?;
     let server_config = ServerConfig {
         base: BasePath::parse(&server.base),
         listen,
@@ -263,6 +286,7 @@ fn start_config(options: StartOptions) -> std::result::Result<StartConfig, Confi
             browser_agent_forwarding: ssh.browser_agent_forwarding.unwrap_or(false),
             port: port(ssh.port)?,
             known_hosts: ssh.known_hosts,
+            host_helper,
             allow_remote_hosts: ssh.allow_remote_hosts,
             allow_remote_command: ssh.allow_remote_command,
             pass: ssh.pass.filter(|pass| !pass.is_empty()).map(Secret::new),

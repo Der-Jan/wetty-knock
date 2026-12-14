@@ -67,6 +67,7 @@ pub fn command_config(user: Option<&str>) -> CommandConfig {
             browser_agent_forwarding: false,
             port: 1,
             known_hosts: "/dev/null".into(),
+            host_helper: None,
             allow_remote_hosts: false,
             allow_remote_command: false,
             pass: None,

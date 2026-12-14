@@ -32,7 +32,7 @@ impl Directory {
 }
 impl Drop for Directory {
     fn drop(&mut self) {
-        for name in ["agent", "forward"] {
+        for name in ["agent", "forward", "agent.hosts"] {
             let _ = std::fs::remove_file(self.0.join(name));
         }
         let _ = std::fs::remove_dir(&self.0);
@@ -42,6 +42,7 @@ impl Drop for Directory {
 enum Request {
     Packet(u32, Vec<u8>, oneshot::Sender<Vec<u8>>),
     Closed(u32),
+    Host(String, oneshot::Sender<String>),
 }
 
 struct Pending {
@@ -58,10 +59,11 @@ pub(crate) struct Agent {
     requests: mpsc::Receiver<Request>,
     pending: HashMap<u32, Pending>,
     sequence: u64,
+    host_request: Option<(u64, oneshot::Sender<String>)>,
 }
 
 impl Agent {
-    pub fn bind(forwarding: bool) -> io::Result<Self> {
+    pub fn bind(forwarding: bool, browser_hosts: bool) -> io::Result<Self> {
         let mut random = [0; 16];
         getrandom::fill(&mut random).map_err(|_| io::Error::other("agent randomness"))?;
         let id = u128::from_be_bytes(random);
@@ -71,6 +73,10 @@ impl Agent {
         let listener = directory.listen("agent")?;
         let (sender, requests) = mpsc::channel(8);
         let mut tasks = JoinSet::new();
+        if browser_hosts {
+            let hosts = directory.listen("agent.hosts")?;
+            tasks.spawn(serve_hosts(hosts, sender.clone()));
+        }
         let forward_path = if forwarding {
             let forward = directory.listen("forward")?;
             tasks.spawn(accept_forwarded(forward, sender.clone()));
@@ -95,6 +101,7 @@ impl Agent {
             requests,
             pending: HashMap::new(),
             sequence: 0,
+            host_request: None,
         })
     }
 
@@ -108,6 +115,17 @@ impl Agent {
 
     pub async fn next(&mut self, ssh: &SshConfig) -> Option<String> {
         let (connection, mut packet, reply) = match self.requests.recv().await? {
+            Request::Host(key, reply) => {
+                self.sequence += 1;
+                self.host_request = Some((self.sequence, reply));
+                return Some(
+                    serde_json::json!({
+                        "type":"ssh-host", "id":self.sequence, "host":ssh.host, "port":ssh.port,
+                        "key":key
+                    })
+                    .to_string(),
+                );
+            }
             Request::Closed(connection) => {
                 self.pending.remove(&connection);
                 return Some(
@@ -158,6 +176,7 @@ impl Agent {
             return;
         }
         let Ok(answer) = serde_json::from_str::<Answer>(text) else {
+            self.answer_host(text);
             return;
         };
         let channel = if answer.connection == LOGIN {
@@ -190,6 +209,68 @@ impl Agent {
             let _ = pending.reply.send(packet);
         }
     }
+    fn answer_host(&mut self, text: &str) {
+        #[derive(Deserialize)]
+        struct Answer {
+            #[serde(rename = "type")]
+            kind: String,
+            id: u64,
+            key: Option<String>,
+        }
+        let Ok(answer) = serde_json::from_str::<Answer>(text) else {
+            return;
+        };
+        if answer.kind == "ssh-host"
+            && self
+                .host_request
+                .as_ref()
+                .is_some_and(|(id, _)| *id == answer.id)
+            && let Some((_, reply)) = self.host_request.take()
+            && let Some(key) = answer.key
+        {
+            let _ = reply.send(key);
+        }
+    }
+}
+
+// OpenSSH first asks which algorithm to prefer, then supplies the negotiated key.
+// Empty strings mean lookup or no saved key. EOF always means failure.
+async fn serve_hosts(listener: UnixListener, sender: mpsc::Sender<Request>) {
+    for _ in 0..8 {
+        let Ok((mut stream, _)) = listener.accept().await else {
+            return;
+        };
+        let request = verify_host(&mut stream, &sender);
+        if !matches!(
+            tokio::time::timeout(Duration::from_secs(125), request).await,
+            Ok(Ok(()))
+        ) {
+            return;
+        }
+    }
+}
+
+async fn verify_host(stream: &mut UnixStream, sender: &mpsc::Sender<Request>) -> io::Result<()> {
+    let len = usize::from(stream.read_u16().await?);
+    if len > 8192 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut buffer = vec![0; len];
+    stream.read_exact(&mut buffer).await?;
+    let offered = String::from_utf8(buffer).map_err(|_| io::ErrorKind::InvalidData)?;
+    let (reply, result) = oneshot::channel();
+    sender
+        .send(Request::Host(offered.clone(), reply))
+        .await
+        .map_err(|_| io::ErrorKind::BrokenPipe)?;
+    let trusted = result.await.map_err(|_| io::ErrorKind::PermissionDenied)?;
+    if trusted.len() > 8192 || (!offered.is_empty() && trusted != offered) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    stream
+        .write_u16(u16::try_from(trusted.len()).map_err(io::Error::other)?)
+        .await?;
+    stream.write_all(trusted.as_bytes()).await
 }
 
 async fn accept_forwarded(listener: UnixListener, sender: mpsc::Sender<Request>) {
@@ -266,8 +347,8 @@ mod tests {
 
     #[tokio::test]
     async fn forwarding_is_opt_in_and_sockets_are_removed_on_disconnect() {
-        assert!(Agent::bind(false).unwrap().forward_path().is_none());
-        let agent = Agent::bind(true).unwrap();
+        assert!(Agent::bind(false, false).unwrap().forward_path().is_none());
+        let agent = Agent::bind(true, false).unwrap();
         let login = PathBuf::from(agent.path());
         let forward = PathBuf::from(agent.forward_path().unwrap());
         assert_ne!(login, forward);
@@ -277,8 +358,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn host_verification_rejects_substitution_and_removes_socket() {
+        let mut agent = Agent::bind(false, true).unwrap();
+        let path = PathBuf::from(format!("{}.hosts", agent.path()));
+        let mut client = UnixStream::connect(&path).await.unwrap();
+        client.write_all(b"\x00\x03key").await.unwrap();
+        let Some(Request::Host(key, reply)) = agent.requests.recv().await else {
+            panic!("missing host request")
+        };
+        assert_eq!(key, "key");
+        reply.send("other key".into()).unwrap();
+        assert!(client.read_u16().await.is_err());
+        drop(agent);
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
     async fn only_forwarding_can_request_an_import() {
-        let mut agent = Agent::bind(true).unwrap();
+        let mut agent = Agent::bind(true, false).unwrap();
         let mut login = UnixStream::connect(agent.path()).await.unwrap();
         let mut forward = UnixStream::connect(agent.forward_path().unwrap())
             .await
@@ -300,7 +397,7 @@ mod tests {
 
     #[tokio::test]
     async fn forwarding_rejects_constrained_imports_and_cancels_pending_requests_on_eof() {
-        let mut agent = Agent::bind(true).unwrap();
+        let mut agent = Agent::bind(true, false).unwrap();
         let mut stream = UnixStream::connect(agent.forward_path().unwrap())
             .await
             .unwrap();

@@ -13,6 +13,7 @@ pub struct SshConfig {
     pub browser_agent_forwarding: bool,
     pub port: u16,
     pub known_hosts: String,
+    pub host_helper: Option<String>,
     /// Let the `host` and `port` query parameters choose the SSH destination.
     pub allow_remote_hosts: bool,
     /// Let the `command` and `path` query parameters choose the remote command.
