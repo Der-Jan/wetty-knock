@@ -1,9 +1,6 @@
 services:
   wetty:
-    image: wettyoss/wetty
-    build:
-      context: .
-      dockerfile: containers/wetty/Dockerfile
+    image: ghcr.io/der-jan/wetty-knock:rust-v5-preview
     # Trust the bundled SSH server's host key, then start WeTTY.
     entrypoint:
       - '/bin/sh'
@@ -41,7 +38,6 @@ services:
     build:
       context: .
       dockerfile: containers/ssh/Dockerfile
-    image: wettyoss/wetty:ssh
 
 networks:
   default:

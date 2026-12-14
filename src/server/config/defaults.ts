@@ -38,7 +38,7 @@ export const serverDefault: Server = {
   port: parseInt(process.env.PORT ?? '3000', 10),
   host: '0.0.0.0',
   socket: false,
-  title: process.env.TITLE ?? 'WeTTY - The Web Terminal Emulator',
+  title: process.env.TITLE ?? 'WeTTY Knock',
   allowIframe: process.env.ALLOWIFRAME === 'true',
   frameAncestors: (process.env.FRAMEANCESTORS ?? '')
     .split(',')
