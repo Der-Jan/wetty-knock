@@ -1,8 +1,9 @@
 import { dom, library } from '@fortawesome/fontawesome-svg-core';
-import { faCogs, faKeyboard } from '@fortawesome/free-solid-svg-icons';
+import { faCogs, faCopy, faKey, faKeyboard, faTrashCan } from '@fortawesome/free-solid-svg-icons';
 
 import '../assets/scss/styles.scss';
 
+import { setupSshKeyButton } from './wetty/auth/button';
 import { disconnect } from './wetty/disconnect';
 import { overlay } from './wetty/disconnect/elements';
 import { verifyPrompt } from './wetty/disconnect/verify';
@@ -16,9 +17,9 @@ import { createSessionController } from './wetty/term/session';
 import { basePath, browserEnvironment, connect, transportMode } from './wetty/transport';
 
 // Setup for fontawesome
-library.add(faCogs);
-library.add(faKeyboard);
+library.add(faCogs, faCopy, faKey, faKeyboard, faTrashCan);
 dom.watch();
+if (window.isSecureContext) setupSshKeyButton();
 
 function beforeUnloadHandler(event: BeforeUnloadEvent): void {
   verifyPrompt(event);

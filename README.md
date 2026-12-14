@@ -3,7 +3,8 @@
 _Sensitive SSH keys knock before use._
 
 The `rust-v5` branch is the WeTTY Knock migration to upstream WeTTY 5.0.0. The preview supports upstream terminal and
-SSH access. Browser-managed keys and per-use approvals are pending.
+SSH access. The SSH key manager can create, copy, flag, and remove browser keys. Browser-key login and per-use approvals
+are pending.
 
 **Upstream project:** [WeTTY](https://github.com/butlerx/wetty), originally created by
 [Krishna Srinivas](https://github.com/krishnasrinivas) and maintained by [Cian Butler](https://github.com/butlerx).

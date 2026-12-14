@@ -1,0 +1,180 @@
+@use './panel';
+@use './variables';
+
+$key-top: 6rem;
+$key-right: 1rem;
+
+#ssh-key-create {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: variables.$lgrey;
+  font-size: 16px;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    color 0.2s ease,
+    background-color 0.2s ease;
+
+  &:hover,
+  &:focus-visible {
+    color: variables.$white;
+    background-color: rgba(255, 255, 255, 0.1);
+  }
+}
+
+// SSH key management stays accessible above the disconnect overlay.
+#ssh-key-tools {
+  position: fixed;
+  top: $key-top;
+  right: $key-right;
+  z-index: 101;
+  width: 32px;
+  font-family: system-ui, sans-serif;
+  color: variables.$white;
+}
+
+.ssh-key-manager {
+  @include panel.surface;
+  box-sizing: border-box;
+  position: fixed;
+  inset: $key-top $key-right auto auto;
+  margin: 0;
+  width: min(520px, calc(100vw - 2rem));
+  max-height: calc(100dvh - $key-top - 1rem);
+  padding: 1rem 1.25rem;
+  color-scheme: dark;
+  color: #e0e0e0;
+  font:
+    0.85rem/1.45 system-ui,
+    sans-serif;
+  overflow: auto;
+
+  &::backdrop {
+    background: transparent;
+  }
+  header,
+  label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  h2 {
+    font-size: 1.2rem;
+    font-weight: 600;
+    margin: 0;
+  }
+  h3 {
+    font-size: 0.9rem;
+    font-weight: 600;
+    margin: 0 0 0.35rem;
+    overflow-wrap: anywhere;
+  }
+  fieldset {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-inline-size: 0;
+  }
+  section {
+    margin-top: 1rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+  }
+  code {
+    color: #aaa;
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+  label {
+    margin: 0.75rem 0;
+    cursor: pointer;
+  }
+  input[type='checkbox'] {
+    appearance: none;
+    width: 36px;
+    height: 20px;
+    margin: 0;
+    border-radius: 10px;
+    cursor: pointer;
+    background: rgba(255, 255, 255, 0.15);
+    position: relative;
+    flex: none;
+    &::after {
+      content: '';
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #aaa;
+    }
+    &:checked {
+      background: #3876c4;
+    }
+    &:checked::after {
+      transform: translateX(16px);
+      background: white;
+    }
+    @media (forced-colors: active) {
+      appearance: auto;
+      &::after {
+        display: none;
+      }
+    }
+  }
+  button {
+    font: inherit;
+    font-size: 0.8rem;
+    padding: 0.4em 0.8em;
+    cursor: pointer;
+    color: inherit;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.1);
+    &:hover {
+      background: rgba(255, 255, 255, 0.18);
+    }
+    & + button {
+      margin-left: 0.5em;
+    }
+  }
+  #ssh-key-create {
+    position: absolute;
+    top: -1px;
+    right: -1px;
+  }
+  .ssh-key-actions {
+    display: flex;
+    flex: none;
+    gap: 0.25rem;
+    button {
+      display: grid;
+      place-items: center;
+      width: 2rem;
+      height: 2rem;
+      padding: 0;
+      margin: 0;
+    }
+  }
+  fieldset > button {
+    margin-top: 1rem;
+  }
+  [role='status']:empty {
+    display: none;
+  }
+  textarea {
+    width: 100%;
+    box-sizing: border-box;
+  }
+}
