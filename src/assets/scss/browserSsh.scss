@@ -191,6 +191,7 @@ $key-right: 1rem;
   &::backdrop {
     background: rgba(0, 0, 0, 0.75);
   }
+  p,
   pre {
     white-space: pre-wrap;
     overflow-wrap: anywhere;

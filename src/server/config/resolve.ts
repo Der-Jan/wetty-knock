@@ -105,6 +105,7 @@ export function mergeCliConf(opts: Arguments, config: Config): Config {
   const ssh = objectAssign(config.ssh, {
     user: opts['ssh-user'],
     host: opts['ssh-host'],
+    browserAgentForwarding: opts['browser-agent-forwarding'],
     auth: opts['ssh-auth'],
     port: opts['ssh-port'],
     pass: opts['ssh-pass'],

@@ -16,6 +16,7 @@ use crate::config::CommandConfig;
 /// What the browser's connection says about who it is.
 #[derive(Debug, Default, Clone)]
 pub struct Connection {
+    pub(crate) forward_agent: Option<String>,
     pub(crate) login_agent: Option<String>,
     /// The `Referer` of the request that opened the terminal: the page the terminal is on.
     pub referer: Option<String>,
@@ -58,7 +59,10 @@ impl CommandConfig {
                     "-o".into(),
                     "PubkeyAcceptedAlgorithms=rsa-sha2-256".into(),
                     "-o".into(),
-                    "ForwardAgent=no".into(),
+                    format!(
+                        "ForwardAgent={}",
+                        connection.forward_agent.as_deref().unwrap_or("no")
+                    ),
                     "-o".into(),
                     "GlobalKnownHostsFile=/dev/null".into(),
                     "-o".into(),
@@ -173,6 +177,7 @@ mod tests {
                 user: user.map(str::to_owned),
                 host: "ssh.example.com".into(),
                 auth: "password".into(),
+                browser_agent_forwarding: false,
                 port: 22,
                 known_hosts: "/dev/null".into(),
                 allow_remote_hosts: false,

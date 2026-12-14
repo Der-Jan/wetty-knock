@@ -5,6 +5,7 @@ export interface SSH {
   user: string;
   host: string;
   auth: string;
+  browserAgentForwarding?: boolean;
   port: number;
   knownHosts: string;
   allowRemoteHosts: boolean;

@@ -4,6 +4,7 @@ import type { SSH, Server } from './types.js';
 export const sshDefault: SSH = {
   user: process.env.SSHUSER ?? '',
   host: process.env.SSHHOST ?? 'localhost',
+  browserAgentForwarding: process.env.BROWSER_AGENT_FORWARDING === 'true',
   auth: process.env.SSHAUTH ?? 'password',
   pass: process.env.SSHPASS ?? undefined,
   key: process.env.SSHKEY ?? undefined,

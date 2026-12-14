@@ -51,6 +51,10 @@ const yargsInstance = yargs(hideBin(process.argv))
     description: 'window title',
     type: 'string',
   })
+  .option('browser-agent-forwarding', {
+    description: 'Forward the browser SSH agent with per-destination approval',
+    type: 'boolean',
+  })
   .option('ssh-auth', {
     description: 'defaults to "password", you can use "publickey,password" instead',
     type: 'string',

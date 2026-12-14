@@ -154,7 +154,11 @@ function openWebSocket(url: string, env: TransportEnvironment, handlers: Channel
   socket.addEventListener('message', (event: MessageEvent<unknown>) => {
     if (closed) return;
     if (typeof event.data === 'string') {
-      if (event.data.includes('"ssh-login"')) {
+      if (
+        event.data.includes('"ssh-login"') ||
+        event.data.includes('"ssh-forward"') ||
+        event.data.includes('"ssh-forward-close"')
+      ) {
         void login(event.data);
         return;
       }

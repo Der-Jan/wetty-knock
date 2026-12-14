@@ -1,4 +1,5 @@
-//! A single-use OpenSSH login agent tied to one WebSocket.
+//! Private OpenSSH login and optional forwarding sockets for one WebSocket.
+use std::collections::HashMap;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
@@ -9,62 +10,90 @@ use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
+use tokio::task::JoinSet;
 
 use crate::config::SshConfig;
 
 const FAILURE: &[u8] = &[5];
 const LIST: u8 = 11;
 const SIGN: u8 = 13;
+const EXTENSION: u8 = 27;
+const LOGIN: u32 = 0;
 
 struct Directory(PathBuf);
+impl Directory {
+    fn listen(&self, name: &str) -> io::Result<UnixListener> {
+        let path = self.0.join(name);
+        let listener = UnixListener::bind(&path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(listener)
+    }
+}
 impl Drop for Directory {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(self.0.join("agent"));
+        for name in ["agent", "forward"] {
+            let _ = std::fs::remove_file(self.0.join(name));
+        }
         let _ = std::fs::remove_dir(&self.0);
     }
 }
 
-struct Request {
-    packet: Vec<u8>,
+enum Request {
+    Packet(u32, Vec<u8>, oneshot::Sender<Vec<u8>>),
+    Closed(u32),
+}
+
+struct Pending {
+    id: u64,
+    expected: u8,
     reply: oneshot::Sender<Vec<u8>>,
 }
 
 pub(crate) struct Agent {
     directory: Directory,
-    task: JoinHandle<()>,
+    forward_path: Option<String>,
+    // Dropping the set cancels listeners and their connected clients.
+    _tasks: JoinSet<()>,
     requests: mpsc::Receiver<Request>,
-    pending: Option<(u8, oneshot::Sender<Vec<u8>>)>,
-}
-
-impl Drop for Agent {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
+    pending: HashMap<u32, Pending>,
+    sequence: u64,
 }
 
 impl Agent {
-    pub fn bind() -> io::Result<Self> {
+    pub fn bind(forwarding: bool) -> io::Result<Self> {
         let mut random = [0; 16];
         getrandom::fill(&mut random).map_err(|_| io::Error::other("agent randomness"))?;
         let id = u128::from_be_bytes(random);
         let path = PathBuf::from(format!("/tmp/wetty-{id:032x}"));
         std::fs::DirBuilder::new().mode(0o700).create(&path)?;
         let directory = Directory(path);
-        let socket = directory.0.join("agent");
-        let listener = UnixListener::bind(&socket)?;
-        std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
-        let (sender, requests) = mpsc::channel(1);
-        let task = tokio::spawn(async move {
+        let listener = directory.listen("agent")?;
+        let (sender, requests) = mpsc::channel(8);
+        let mut tasks = JoinSet::new();
+        let forward_path = if forwarding {
+            let forward = directory.listen("forward")?;
+            tasks.spawn(accept_forwarded(forward, sender.clone()));
+            Some(directory.0.join("forward").display().to_string())
+        } else {
+            None
+        };
+        tasks.spawn(async move {
             if let Ok((mut stream, _)) = listener.accept().await {
-                let _ = serve(&mut stream, sender).await;
+                let _ = serve(&mut stream, &sender, LOGIN).await;
+                // OpenSSH probes IdentityAgent again before enabling ForwardAgent.
+                // Keep accepting those probes without offering another login.
+                if forwarding {
+                    while listener.accept().await.is_ok() {}
+                }
             }
         });
         Ok(Self {
             directory,
-            task,
+            forward_path,
+            _tasks: tasks,
             requests,
-            pending: None,
+            pending: HashMap::new(),
+            sequence: 0,
         })
     }
 
@@ -72,17 +101,41 @@ impl Agent {
         self.directory.0.join("agent").display().to_string()
     }
 
+    pub fn forward_path(&self) -> Option<String> {
+        self.forward_path.clone()
+    }
+
     pub async fn next(&mut self, ssh: &SshConfig) -> Option<String> {
-        let request = self.requests.recv().await?;
-        let kind = request.packet[0];
-        self.pending = Some((kind, request.reply));
+        let (connection, packet, reply) = match self.requests.recv().await? {
+            Request::Closed(connection) => {
+                self.pending.remove(&connection);
+                return Some(
+                    serde_json::json!({"type":"ssh-forward-close","connection": connection})
+                        .to_string(),
+                );
+            }
+            Request::Packet(connection, packet, reply) => (connection, packet, reply),
+        };
+        self.sequence += 1;
+        let expected = if packet[0] == EXTENSION {
+            6
+        } else {
+            packet[0] + 1
+        };
+        self.pending.insert(
+            connection,
+            Pending {
+                id: self.sequence,
+                expected,
+                reply,
+            },
+        );
         Some(
             serde_json::json!({
-                "type": "ssh-login",
-                "user": ssh.user,
-                "host": ssh.host,
-                "port": ssh.port,
-                "packet": STANDARD.encode(request.packet)
+                "type": if connection == LOGIN { "ssh-login" } else { "ssh-forward" },
+                "connection": connection, "id": self.sequence,
+                "user": ssh.user, "host": ssh.host, "port": ssh.port,
+                "packet": STANDARD.encode(packet)
             })
             .to_string(),
         )
@@ -93,6 +146,8 @@ impl Agent {
         struct Answer {
             #[serde(rename = "type")]
             kind: String,
+            connection: u32,
+            id: u64,
             packet: String,
         }
         if text.len() > 2048 {
@@ -101,21 +156,58 @@ impl Agent {
         let Ok(answer) = serde_json::from_str::<Answer>(text) else {
             return;
         };
-        if answer.kind != "ssh-login" {
+        let channel = if answer.connection == LOGIN {
+            "ssh-login"
+        } else {
+            "ssh-forward"
+        };
+        if answer.kind != channel {
             return;
         }
-        let Ok(packet) = STANDARD.decode(answer.packet) else {
+        if self
+            .pending
+            .get(&answer.connection)
+            .is_none_or(|p| p.id != answer.id)
+        {
+            return;
+        }
+        let Some(pending) = self.pending.remove(&answer.connection) else {
             return;
         };
-        if let Some((kind, reply)) = self.pending.take() {
-            if packet == FAILURE || packet.first() == Some(&(kind + 1)) {
-                let _ = reply.send(packet);
+        if let Ok(packet) = STANDARD.decode(answer.packet)
+            && (packet == FAILURE || packet.first() == Some(&pending.expected))
+        {
+            let _ = pending.reply.send(packet);
+        }
+    }
+}
+
+async fn accept_forwarded(listener: UnixListener, sender: mpsc::Sender<Request>) {
+    let mut clients = JoinSet::new();
+    let mut connection = LOGIN;
+    loop {
+        tokio::select! {
+            _ = clients.join_next(), if !clients.is_empty() => {}
+            accepted = listener.accept() => {
+                let Ok((mut stream, _)) = accepted else { return; };
+                if clients.len() >= 4 { continue; }
+                connection += 1;
+                let sender = sender.clone();
+                clients.spawn(async move {
+                    let _ = serve(&mut stream, &sender, connection).await;
+                    let _ = sender.send(Request::Closed(connection)).await;
+                });
             }
         }
     }
 }
 
-async fn serve(stream: &mut UnixStream, sender: mpsc::Sender<Request>) -> io::Result<()> {
+async fn serve(
+    stream: &mut UnixStream,
+    sender: &mpsc::Sender<Request>,
+    connection: u32,
+) -> io::Result<()> {
+    let forwarded = connection != LOGIN;
     let mut listed = false;
     loop {
         let len = stream.read_u32().await?;
@@ -125,27 +217,75 @@ async fn serve(stream: &mut UnixStream, sender: mpsc::Sender<Request>) -> io::Re
         let mut packet = vec![0; len as usize];
         stream.read_exact(&mut packet).await?;
         let kind = packet[0];
-        let response = if (packet == [LIST] && !listed) || (kind == SIGN && listed) {
-            listed = true;
+        let response = if (packet == [LIST] && (!listed || forwarded))
+            || (kind == SIGN && listed)
+            || (forwarded && kind == EXTENSION && len <= 16384)
+        {
+            listed |= kind == LIST;
             let (reply, result) = oneshot::channel();
-            if sender.send(Request { packet, reply }).await.is_err() {
+            if sender
+                .send(Request::Packet(connection, packet, reply))
+                .await
+                .is_err()
+            {
                 return Ok(());
             }
-            tokio::time::timeout(Duration::from_secs(55), result)
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .unwrap_or_else(|| FAILURE.to_vec())
+            // OpenSSH sends one request at a time. Cancel approval immediately on EOF.
+            let mut extra = [0];
+            tokio::select! {
+                _ = stream.read(&mut extra) => return Ok(()),
+                () = tokio::time::sleep(Duration::from_secs(55)) => return Ok(()),
+                result = result => result.unwrap_or_else(|_| FAILURE.to_vec()),
+            }
         } else {
-            // Decline extensions and every operation outside login.
             FAILURE.to_vec()
         };
         stream
             .write_u32(u32::try_from(response.len()).map_err(io::Error::other)?)
             .await?;
         stream.write_all(&response).await?;
-        if kind == SIGN {
+        if !forwarded && kind == SIGN {
             return Ok(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn forwarding_is_opt_in_and_sockets_are_removed_on_disconnect() {
+        assert!(Agent::bind(false).unwrap().forward_path().is_none());
+        let agent = Agent::bind(true).unwrap();
+        let login = PathBuf::from(agent.path());
+        let forward = PathBuf::from(agent.forward_path().unwrap());
+        assert_ne!(login, forward);
+        assert!(login.exists() && forward.exists());
+        drop(agent);
+        assert!(!login.exists() && !forward.exists());
+    }
+
+    #[tokio::test]
+    async fn forwarding_rejects_key_imports_and_cancels_pending_requests_on_eof() {
+        let mut agent = Agent::bind(true).unwrap();
+        let mut stream = UnixStream::connect(agent.forward_path().unwrap())
+            .await
+            .unwrap();
+        stream.write_all(&[0, 0, 0, 1, 17]).await.unwrap();
+        assert_eq!(stream.read_u32().await.unwrap(), 1);
+        assert_eq!(stream.read_u8().await.unwrap(), 5);
+        stream.write_all(&[0, 0, 0, 1, LIST]).await.unwrap();
+        let Some(Request::Packet(id, packet, reply)) = agent.requests.recv().await else {
+            panic!("missing list request")
+        };
+        assert_ne!(id, LOGIN);
+        assert_eq!(packet, [LIST]);
+        drop(stream);
+        let closed = tokio::time::timeout(Duration::from_secs(2), agent.requests.recv())
+            .await
+            .unwrap();
+        assert!(matches!(closed,Some(Request::Closed(n)) if n == id));
+        assert!(reply.is_closed());
     }
 }

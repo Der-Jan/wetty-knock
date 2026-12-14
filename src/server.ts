@@ -35,6 +35,7 @@ export const start = (
       user: ssh.user,
       host: ssh.host,
       auth: ssh.auth,
+      browserAgentForwarding: ssh.browserAgentForwarding === true,
       port: ssh.port,
       knownHosts: ssh.knownHosts,
       allowRemoteHosts: ssh.allowRemoteHosts,

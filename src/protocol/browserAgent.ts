@@ -1,5 +1,15 @@
 /** Preserve the key already enrolled with the temporary create/show button. */
 export const BROWSER_KEY_SCOPE = 'development-diagnostic-v1';
+export const MAX_AGENT_PACKET = 65536;
+export const SIGN_TIMEOUT = 10000;
+
+export function bytes(value: unknown, maximum = MAX_AGENT_PACKET): Uint8Array<ArrayBuffer> {
+  if (!(value instanceof Uint8Array) && !(value instanceof ArrayBuffer)) {
+    throw new Error('Expected binary SSH data');
+  }
+  if (value.byteLength > maximum) throw new Error('SSH data exceeds limit');
+  return new Uint8Array(value instanceof ArrayBuffer ? value : value.slice());
+}
 
 export function fields(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -73,6 +83,7 @@ export function publicBlob(line: unknown): Uint8Array<ArrayBuffer> {
   }
   return blob;
 }
+
 /** Permit only an ordinary SSH public-key login for this user and key. */
 export function checkUserAuth(
   data: Uint8Array,

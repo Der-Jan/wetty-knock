@@ -7,8 +7,23 @@ key into the target account's `authorized_keys`, then reload the same site in th
 prompt on every login. If no key is available or the server rejects it, OpenSSH can ask for a password.
 
 Set `--ssh-auth=browser-key` with a fixed SSH host and username, one exact HTTPS origin via `--allowed-origin`, and
-`--known-hosts` pointing to a mounted trusted file. This mode uses WebSockets. Agent forwarding and imported-key login
-are pending.
+`--known-hosts` pointing to a mounted trusted file. This mode uses WebSockets. Imported-key login is pending.
+
+### Browser agent forwarding
+
+Enable `--browser-agent-forwarding` or `BROWSER_AGENT_FORWARDING=true` to use the generated key from the remote shell.
+Forwarding is off by default. The first server must allow agent forwarding. On the destination account, authorize the
+same public key. From the WeTTY terminal, list the forwarded key and connect using its RSA SHA-256 algorithm.
+
+```sh
+ssh-add -L
+ssh -o PubkeyAcceptedAlgorithms=rsa-sha2-256 user@destination
+```
+
+Only approve requests you initiated. **Allow once** signs one authentication request. **Allow until disconnected**
+appears for ordinary keys when the browser verifies the SSH session proofs and the signature includes the destination
+host key. It covers the same key, username and host-key path until disconnect or reload. Sensitive keys always require
+individual approval. The remote SSH client still checks the hostname. Importing keys with `ssh-add` is pending.
 
 **Upstream project:** [WeTTY](https://github.com/butlerx/wetty), originally created by
 [Krishna Srinivas](https://github.com/krishnasrinivas) and maintained by [Cian Butler](https://github.com/butlerx).

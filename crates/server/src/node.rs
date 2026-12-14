@@ -29,6 +29,7 @@ pub struct SshOptions {
     pub user: String,
     pub host: String,
     pub auth: String,
+    pub browser_agent_forwarding: Option<bool>,
     pub port: u32,
     pub known_hosts: String,
     pub allow_remote_hosts: bool,
@@ -149,19 +150,14 @@ pub async fn start(options: StartOptions) -> Result<ServerHandle> {
     })
 }
 
-fn start_config(options: StartOptions) -> std::result::Result<StartConfig, ConfigError> {
-    let StartOptions {
-        ssh,
-        server,
-        command,
-        force_ssh,
-        ssl,
-        build_dir,
-        development,
-        ..
-    } = options;
-    let port =
-        |port: u32| u16::try_from(port).map_err(|_| ConfigError::InvalidPort(f64::from(port)));
+fn validate_browser_agent(
+    ssh: &SshOptions,
+    server: &ServerOptions,
+) -> std::result::Result<(), ConfigError> {
+    let browser_agent_forwarding = ssh.browser_agent_forwarding.unwrap_or(false);
+    if browser_agent_forwarding && ssh.auth != "browser-key" {
+        return Err(ConfigError::BrowserKey);
+    }
     if ssh.auth == "browser-key" {
         let secure_origin = matches!(server.allowed_origins.as_slice(), [origin] if
             url::Url::parse(origin).is_ok_and(|url| url.origin().ascii_serialization() == *origin
@@ -184,6 +180,23 @@ fn start_config(options: StartOptions) -> std::result::Result<StartConfig, Confi
             return Err(ConfigError::BrowserKey);
         }
     }
+    Ok(())
+}
+
+fn start_config(options: StartOptions) -> std::result::Result<StartConfig, ConfigError> {
+    let StartOptions {
+        ssh,
+        server,
+        command,
+        force_ssh,
+        ssl,
+        build_dir,
+        development,
+        ..
+    } = options;
+    let port =
+        |port: u32| u16::try_from(port).map_err(|_| ConfigError::InvalidPort(f64::from(port)));
+    validate_browser_agent(&ssh, &server)?;
     let missing = if server.allow_missing_origin {
         MissingOrigin::Allow
     } else {
@@ -247,6 +260,7 @@ fn start_config(options: StartOptions) -> std::result::Result<StartConfig, Confi
             user: Some(ssh.user).filter(|user| !user.is_empty()),
             host: ssh.host,
             auth: ssh.auth,
+            browser_agent_forwarding: ssh.browser_agent_forwarding.unwrap_or(false),
             port: port(ssh.port)?,
             known_hosts: ssh.known_hosts,
             allow_remote_hosts: ssh.allow_remote_hosts,

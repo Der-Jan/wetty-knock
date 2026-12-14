@@ -12,6 +12,7 @@ export interface NativeSshOptions {
   user: string;
   host: string;
   auth: string;
+  browserAgentForwarding?: boolean;
   port: number;
   knownHosts: string;
   allowRemoteHosts: boolean;

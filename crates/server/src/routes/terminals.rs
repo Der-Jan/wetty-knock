@@ -205,6 +205,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Browser {
         };
         let connection = Connection {
             login_agent: None,
+            forward_agent: None,
             referer: page(parts.uri.query()).or_else(|| header("referer")),
             remote_user: header("remote-user"),
             remote_address: parts

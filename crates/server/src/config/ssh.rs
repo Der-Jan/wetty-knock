@@ -10,6 +10,7 @@ pub struct SshConfig {
     pub host: String,
     /// Preferred authentication methods (`password`, `publickey,password`), or `none`.
     pub auth: String,
+    pub browser_agent_forwarding: bool,
     pub port: u16,
     pub known_hosts: String,
     /// Let the `host` and `port` query parameters choose the SSH destination.

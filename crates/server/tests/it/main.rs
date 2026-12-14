@@ -64,6 +64,7 @@ pub fn command_config(user: Option<&str>) -> CommandConfig {
             user: user.map(str::to_owned),
             host: "127.0.0.1".into(),
             auth: "password".into(),
+            browser_agent_forwarding: false,
             port: 1,
             known_hosts: "/dev/null".into(),
             allow_remote_hosts: false,
