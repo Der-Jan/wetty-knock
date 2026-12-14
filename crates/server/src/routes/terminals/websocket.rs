@@ -17,6 +17,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use super::{Browser, Delivery, Outgoing, Session, deliver, start};
 use crate::models::protocol::{MAX_CONTROL_BYTES, MAX_TERMINAL_INPUT_BYTES};
 use crate::models::{ClientEvent, ServerControl};
+use crate::services::browser_agent::Agent;
 use crate::services::commands::Connection;
 use crate::state::AppState;
 
@@ -44,7 +45,18 @@ enum End {
     Shutdown,
 }
 
-async fn run(socket: WebSocket, state: Arc<AppState>, connection: Connection) {
+async fn run(socket: WebSocket, state: Arc<AppState>, mut connection: Connection) {
+    let ssh = state.sessions().ssh();
+    let mut agent = if ssh.auth == "browser-key" {
+        let Ok(agent) = Agent::bind() else {
+            tracing::error!("could not create the browser login agent");
+            return;
+        };
+        connection.login_agent = Some(agent.path());
+        Some(agent)
+    } else {
+        None
+    };
     let terminals = state.terminals();
     let (interval, timeout) = (terminals.ping_interval(), terminals.ping_timeout());
     let Session { inbox, mut outbox } = start(&state, connection);
@@ -58,6 +70,13 @@ async fn run(socket: WebSocket, state: Arc<AppState>, connection: Connection) {
 
     let end = loop {
         tokio::select! {
+            request = async { agent.as_mut()?.next(ssh).await }, if agent.is_some() => {
+                if let Some(text) = request {
+                    if sink.send(Message::Text(text.into())).await.is_err() { break End::BrowserGone; }
+                } else {
+                    agent = None;
+                }
+            }
             outgoing = outbox.recv() => {
                 let Some(outgoing) = outgoing else { break End::SessionOver };
                 if sink.send(frame(outgoing)).await.is_err() {
@@ -67,7 +86,15 @@ async fn run(socket: WebSocket, state: Arc<AppState>, connection: Connection) {
             message = stream.next() => {
                 let event = match message {
                     Some(Ok(Message::Binary(bytes))) => ClientEvent::input(bytes.into()),
-                    Some(Ok(Message::Text(text))) => ClientEvent::control(text.as_bytes()),
+                    Some(Ok(Message::Text(text))) => {
+                        let event = ClientEvent::control(text.as_bytes());
+                        if event.is_none() && let Some(agent) = &mut agent {
+                            agent.answer(&text);
+                            last_heard = Instant::now();
+                            continue;
+                        }
+                        event
+                    },
                     // axum answers pings itself; any frame shows the browser is there.
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
                         last_heard = Instant::now();

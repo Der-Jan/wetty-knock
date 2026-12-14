@@ -2,8 +2,12 @@
 
 _Sensitive SSH keys knock before use._
 
-The `rust-v5` branch is the WeTTY Knock migration to upstream WeTTY 5.0.0. The preview supports upstream terminal and
-SSH access. The SSH key manager can create, copy, flag, and remove browser keys. Browser-key login and per-use approvals
+The `rust-v5` preview supports SSH login with a browser-generated key. Open the key icon, create a key, copy its public
+key into the target account's `authorized_keys`, then reload the same site in the same browser profile. Sensitive keys
+prompt on every login. If no key is available or the server rejects it, OpenSSH can ask for a password.
+
+Set `--ssh-auth=browser-key` with a fixed SSH host and username, one exact HTTPS origin via `--allowed-origin`, and
+`--known-hosts` pointing to a mounted trusted file. This mode uses WebSockets. Agent forwarding and imported-key login
 are pending.
 
 **Upstream project:** [WeTTY](https://github.com/butlerx/wetty), originally created by

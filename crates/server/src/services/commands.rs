@@ -16,6 +16,7 @@ use crate::config::CommandConfig;
 /// What the browser's connection says about who it is.
 #[derive(Debug, Default, Clone)]
 pub struct Connection {
+    pub(crate) login_agent: Option<String>,
     /// The `Referer` of the request that opened the terminal: the page the terminal is on.
     pub referer: Option<String>,
     /// A `Remote-User` header set by an authenticating proxy.
@@ -37,6 +38,35 @@ impl CommandConfig {
     /// Plans the command for `connection`.
     #[must_use]
     pub fn plan(&self, connection: &Connection, is_root: bool) -> Plan {
+        if self.ssh.auth == "browser-key" {
+            let mut fixed = self.clone();
+            fixed.ssh.auth = "publickey,password,keyboard-interactive".into();
+            let user = self.ssh.user.as_deref().unwrap_or_default();
+            let mut args = fixed.ssh_command(&Connection::default(), user);
+            let path = connection.login_agent.as_deref().unwrap_or("none");
+            args.splice(
+                1..1,
+                [
+                    "-F".into(),
+                    "/dev/null".into(),
+                    "-o".into(),
+                    format!("IdentityAgent={path}"),
+                    "-o".into(),
+                    "IdentityFile=none".into(),
+                    "-o".into(),
+                    "PubkeyAuthentication=unbound".into(),
+                    "-o".into(),
+                    "PubkeyAcceptedAlgorithms=rsa-sha2-256".into(),
+                    "-o".into(),
+                    "ForwardAgent=no".into(),
+                    "-o".into(),
+                    "GlobalKnownHostsFile=/dev/null".into(),
+                    "-o".into(),
+                    "UpdateHostKeys=no".into(),
+                ],
+            );
+            return Plan::Ready(args);
+        }
         if !self.force_ssh && is_root && is_localhost(&self.ssh.host) {
             return Plan::Ready(login_command(&self.command, connection.remote_address));
         }

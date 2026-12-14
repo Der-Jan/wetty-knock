@@ -76,6 +76,10 @@ impl SessionService {
         }
     }
 
+    pub(crate) fn ssh(&self) -> &crate::config::SshConfig {
+        &self.inner.commands.ssh
+    }
+
     /// Runs one session to its end, and says why it ended.
     pub async fn run<C: Client>(
         &self,

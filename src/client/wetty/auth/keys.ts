@@ -148,7 +148,11 @@ async function exportPublicKey(key: CryptoKey): Promise<string> {
  * it is a storage namespace, not an authentication or authorization mechanism.
  * No key handle is returned until persistence and local verification succeed.
  */
-export async function loadSshKey(scope: string, factory: IDBFactory = globalThis.indexedDB): Promise<BrowserSshKey> {
+export async function loadSshKey(
+  scope: string,
+  factory: IDBFactory = globalThis.indexedDB,
+  create = true,
+): Promise<BrowserSshKey> {
   if (scope.trim() === '' || scope.length > 1024) {
     throw new Error('An explicit SSH key storage scope is required');
   }
@@ -160,6 +164,7 @@ export async function loadSshKey(scope: string, factory: IDBFactory = globalThis
   try {
     const existing = await record(db, scope);
     if (existing === undefined) {
+      if (!create) throw new Error('Browser key was removed');
       const pair = await crypto.subtle.generateKey(
         {
           name: ALGORITHM,

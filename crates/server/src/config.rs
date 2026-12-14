@@ -15,6 +15,10 @@ pub use ssh::{Secret, SshConfig};
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error(
+        "browser-key requires a fixed SSH destination and user, trusted known-hosts file, one secure origin and no SSH overrides"
+    )]
+    BrowserKey,
+    #[error(
         "Configure at least one allowed origin with --allowed-origin, ALLOWEDORIGINS, or server.allowedOrigins"
     )]
     NoAllowedOrigins,

@@ -18,6 +18,8 @@ import {
   type ServerToClientEvents,
 } from '../../protocol/messages.js';
 
+import { loginAgent } from './auth/login';
+
 export type TransportMode = 'auto' | 'websocket' | 'sse';
 
 type ServerEvent = keyof ServerToClientEvents;
@@ -139,6 +141,10 @@ function openWebSocket(url: string, env: TransportEnvironment, handlers: Channel
   let closed = false;
   const socket = new env.WebSocket(url);
   socket.binaryType = 'arraybuffer';
+  const lifetime = new AbortController();
+  const login = loginAgent((message) => {
+    if (!closed && socket.readyState === env.WebSocket.OPEN) socket.send(message);
+  }, lifetime.signal);
   const decoder = new TextDecoder();
   socket.addEventListener('open', () => {
     if (closed) return;
@@ -148,6 +154,10 @@ function openWebSocket(url: string, env: TransportEnvironment, handlers: Channel
   socket.addEventListener('message', (event: MessageEvent<unknown>) => {
     if (closed) return;
     if (typeof event.data === 'string') {
+      if (event.data.includes('"ssh-login"')) {
+        void login(event.data);
+        return;
+      }
       const control = parseServerControl(event.data);
       if (control !== undefined) handlers.control(control);
     } else if (event.data instanceof ArrayBuffer) {
@@ -157,6 +167,7 @@ function openWebSocket(url: string, env: TransportEnvironment, handlers: Channel
   socket.addEventListener('close', (event: CloseEvent) => {
     if (closed) return;
     closed = true;
+    lifetime.abort();
     handlers.close(event.reason || 'Connection closed', opened);
   });
   return {
@@ -166,6 +177,7 @@ function openWebSocket(url: string, env: TransportEnvironment, handlers: Channel
     },
     close() {
       closed = true;
+      lifetime.abort();
       socket.close();
     },
   };

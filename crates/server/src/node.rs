@@ -162,6 +162,28 @@ fn start_config(options: StartOptions) -> std::result::Result<StartConfig, Confi
     } = options;
     let port =
         |port: u32| u16::try_from(port).map_err(|_| ConfigError::InvalidPort(f64::from(port)));
+    if ssh.auth == "browser-key" {
+        let secure_origin = matches!(server.allowed_origins.as_slice(), [origin] if
+            url::Url::parse(origin).is_ok_and(|url| url.origin().ascii_serialization() == *origin
+                && (url.scheme() == "https" || (url.scheme() == "http" && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))))));
+        if !secure_origin
+            || server.allow_missing_origin
+            || ssh.user.is_empty()
+            || crate::services::commands::escape_username(&ssh.user) != ssh.user
+            || ssh.host.is_empty()
+            || ssh.host.contains('@')
+            || ssh.port == 0
+            || ssh.allow_remote_hosts
+            || ssh.allow_remote_command
+            || ssh.pass.is_some()
+            || ssh.config.is_some()
+            || ssh.key.is_some()
+            || !std::path::Path::new(&ssh.known_hosts).is_absolute()
+            || !std::path::Path::new(&ssh.known_hosts).is_file()
+        {
+            return Err(ConfigError::BrowserKey);
+        }
+    }
     let missing = if server.allow_missing_origin {
         MissingOrigin::Allow
     } else {
@@ -202,6 +224,7 @@ fn start_config(options: StartOptions) -> std::result::Result<StartConfig, Confi
             "pingTimeout",
         ),
         transport: match server.transport.as_deref() {
+            _ if ssh.auth == "browser-key" => Transport::WebSocket,
             None | Some("") => Transport::Auto,
             Some(value) => Transport::parse(value)
                 .ok_or_else(|| ConfigError::InvalidTransport(value.to_owned()))?,

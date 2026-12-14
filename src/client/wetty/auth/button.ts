@@ -142,11 +142,7 @@ function openManager(opener: HTMLButtonElement): void {
   const toolbar = opener.parentElement;
   header.append(heading, opener);
   opener.setAttribute('aria-expanded', 'true');
-  const preview = document.createElement('p');
-  preview.id = 'ssh-key-manager-preview';
-  dialog.setAttribute('aria-describedby', preview.id);
-  preview.textContent = 'Manage keys stored in this browser. Sign-in with these keys is pending in the Rust preview.';
-  dialog.append(header, preview, list, status);
+  dialog.append(header, list, status);
   dialog.setAttribute('closedby', 'any');
   if (!('closedBy' in Object.getPrototypeOf(dialog))) {
     // Older browsers send backdrop pointer events to the dialog itself.
