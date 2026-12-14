@@ -7,7 +7,7 @@ key into the target account's `authorized_keys`, then reload the same site in th
 prompt on every login. If no key is available or the server rejects it, OpenSSH can ask for a password.
 
 Set `--ssh-auth=browser-key` with a fixed SSH host and username, one exact HTTPS origin via `--allowed-origin`, and
-`--known-hosts` pointing to a mounted trusted file. This mode uses WebSockets. Imported-key login is pending.
+`--known-hosts` pointing to a mounted trusted file. This mode uses WebSockets.
 
 ### Browser agent forwarding
 
@@ -23,7 +23,19 @@ ssh -o PubkeyAcceptedAlgorithms=rsa-sha2-256 user@destination
 Only approve requests you initiated. **Allow once** signs one authentication request. **Allow until disconnected**
 appears for ordinary keys when the browser verifies the SSH session proofs and the signature includes the destination
 host key. It covers the same key, username and host-key path until disconnect or reload. Sensitive keys always require
-individual approval. The remote SSH client still checks the hostname. Importing keys with `ssh-add` is pending.
+individual approval. The remote SSH client still checks the hostname.
+
+### Importing keys
+
+With forwarding enabled, run `ssh-add ~/.ssh/id_ed25519` or `ssh-add ~/.ssh/id_rsa` in the remote terminal. The private
+key passes through the WeTTY server in memory before the browser asks for approval. Use this only with a trusted
+deployment. Check the fingerprint and select **Import key** to save a non-extractable copy in this browser. The original
+file remains on the remote host. Use the key icon to copy the public key, mark it sensitive or remove it.
+
+The browser stores up to eight imported keys (Ed25519 or 2048–8192-bit RSA). Imports with constraints such as
+`ssh-add -t`, `-c` or `-h` are rejected. On reconnect, SSH tries the browser-generated key first, followed by imported
+keys. Initial login with an imported key always requires **Allow once**, even when forwarding is disabled. A server's
+authentication attempt limit may prevent SSH from trying every key or reaching password fallback.
 
 **Upstream project:** [WeTTY](https://github.com/butlerx/wetty), originally created by
 [Krishna Srinivas](https://github.com/krishnasrinivas) and maintained by [Cian Butler](https://github.com/butlerx).

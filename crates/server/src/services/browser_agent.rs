@@ -17,6 +17,7 @@ use crate::config::SshConfig;
 const FAILURE: &[u8] = &[5];
 const LIST: u8 = 11;
 const SIGN: u8 = 13;
+const ADD_IDENTITY: u8 = 17;
 const EXTENSION: u8 = 27;
 const LOGIN: u32 = 0;
 
@@ -106,7 +107,7 @@ impl Agent {
     }
 
     pub async fn next(&mut self, ssh: &SshConfig) -> Option<String> {
-        let (connection, packet, reply) = match self.requests.recv().await? {
+        let (connection, mut packet, reply) = match self.requests.recv().await? {
             Request::Closed(connection) => {
                 self.pending.remove(&connection);
                 return Some(
@@ -117,7 +118,7 @@ impl Agent {
             Request::Packet(connection, packet, reply) => (connection, packet, reply),
         };
         self.sequence += 1;
-        let expected = if packet[0] == EXTENSION {
+        let expected = if matches!(packet[0], EXTENSION | ADD_IDENTITY) {
             6
         } else {
             packet[0] + 1
@@ -130,12 +131,14 @@ impl Agent {
                 reply,
             },
         );
+        let encoded = STANDARD.encode(&packet);
+        packet.fill(0);
         Some(
             serde_json::json!({
                 "type": if connection == LOGIN { "ssh-login" } else { "ssh-forward" },
                 "connection": connection, "id": self.sequence,
                 "user": ssh.user, "host": ssh.host, "port": ssh.port,
-                "packet": STANDARD.encode(packet)
+                "packet": encoded
             })
             .to_string(),
         )
@@ -150,7 +153,8 @@ impl Agent {
             id: u64,
             packet: String,
         }
-        if text.len() > 2048 {
+        // Up to eight imported RSA-8192 keys, comments and the generated key.
+        if text.len() > 24576 {
             return;
         }
         let Ok(answer) = serde_json::from_str::<Answer>(text) else {
@@ -175,7 +179,13 @@ impl Agent {
             return;
         };
         if let Ok(packet) = STANDARD.decode(answer.packet)
-            && (packet == FAILURE || packet.first() == Some(&pending.expected))
+            && (packet == FAILURE
+                || (packet.first() == Some(&pending.expected)
+                    && match pending.expected {
+                        6 => packet.len() == 1,
+                        12 => packet.len() <= 16384,
+                        _ => packet.len() <= 2048,
+                    }))
         {
             let _ = pending.reply.send(packet);
         }
@@ -219,7 +229,7 @@ async fn serve(
         let kind = packet[0];
         let response = if (packet == [LIST] && (!listed || forwarded))
             || (kind == SIGN && listed)
-            || (forwarded && kind == EXTENSION && len <= 16384)
+            || (forwarded && matches!(kind, EXTENSION | ADD_IDENTITY) && len <= 16384)
         {
             listed |= kind == LIST;
             let (reply, result) = oneshot::channel();
@@ -267,12 +277,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn forwarding_rejects_key_imports_and_cancels_pending_requests_on_eof() {
+    async fn only_forwarding_can_request_an_import() {
+        let mut agent = Agent::bind(true).unwrap();
+        let mut login = UnixStream::connect(agent.path()).await.unwrap();
+        let mut forward = UnixStream::connect(agent.forward_path().unwrap())
+            .await
+            .unwrap();
+        let add = [0, 0, 0, 1, ADD_IDENTITY];
+        login.write_all(&add).await.unwrap();
+        assert_eq!(login.read_u32().await.unwrap(), 1);
+        assert_eq!(login.read_u8().await.unwrap(), 5);
+        forward.write_all(&add).await.unwrap();
+        let Some(Request::Packet(id, packet, reply)) = agent.requests.recv().await else {
+            panic!("missing import request")
+        };
+        assert_ne!(id, LOGIN);
+        assert_eq!(packet, [ADD_IDENTITY]);
+        reply.send(vec![6]).unwrap();
+        assert_eq!(forward.read_u32().await.unwrap(), 1);
+        assert_eq!(forward.read_u8().await.unwrap(), 6);
+    }
+
+    #[tokio::test]
+    async fn forwarding_rejects_constrained_imports_and_cancels_pending_requests_on_eof() {
         let mut agent = Agent::bind(true).unwrap();
         let mut stream = UnixStream::connect(agent.forward_path().unwrap())
             .await
             .unwrap();
-        stream.write_all(&[0, 0, 0, 1, 17]).await.unwrap();
+        stream.write_all(&[0, 0, 0, 1, 25]).await.unwrap();
         assert_eq!(stream.read_u32().await.unwrap(), 1);
         assert_eq!(stream.read_u8().await.unwrap(), 5);
         stream.write_all(&[0, 0, 0, 1, LIST]).await.unwrap();

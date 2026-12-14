@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, verify } from 'node:crypto';
 import { IDBFactory } from 'fake-indexeddb';
+import { JSDOM } from 'jsdom';
 import 'mocha';
-import { fields, sshString } from '../../../protocol/browserAgent';
+import { fields, Reader, sshString } from '../../../protocol/browserAgent';
+import { boundAuth } from '../../../protocol/sessionBinding.test-utils';
 import {
   editImportedKey,
   listImportedKeys,
@@ -10,6 +12,7 @@ import {
   saveImportedKey,
   signImportedKey,
 } from './importedKeys';
+import { loginAgent } from './login';
 
 function fixture(rsa = false) {
   const pair = rsa ? generateKeyPairSync('rsa', { modulusLength: 2048 }) : generateKeyPairSync('ed25519');
@@ -114,5 +117,87 @@ describe('Imported SSH key storage', function importedSuite() {
     const results = await Promise.allSettled(keys.map((key) => saveImportedKey(key, new AbortController().signal)));
     assert.equal(results.filter((result) => result.status === 'fulfilled').length, 8);
     assert.equal((await listImportedKeys()).length, 8);
+  });
+});
+
+describe('Imported keys over the WebSocket agent', () => {
+  const original = { document: globalThis.document, indexedDB: globalThis.indexedDB };
+  let dom: JSDOM;
+  let controller: AbortController;
+  let agent: ReturnType<typeof loginAgent>;
+  let replies: Buffer[];
+  function nextDialog() {
+    return new Promise<void>((resolve) => {
+      dom.window.HTMLDialogElement.prototype.showModal = resolve;
+    });
+  }
+  beforeEach(() => {
+    dom = new JSDOM('<!doctype html><body></body>');
+    globalThis.document = dom.window.document;
+    globalThis.indexedDB = new IDBFactory();
+    dom.window.HTMLDialogElement.prototype.close = () => undefined;
+    controller = new AbortController();
+    replies = [];
+    agent = loginAgent((message) => {
+      const { packet } = JSON.parse(message) as { packet: string };
+      replies.push(Buffer.from(packet, 'base64'));
+    }, controller.signal);
+  });
+  afterEach(() => {
+    controller.abort();
+    dom.window.close();
+    Object.assign(globalThis, original);
+  });
+  function send(packet: Uint8Array, connection = 0) {
+    return agent(
+      JSON.stringify({
+        type: connection ? 'ssh-forward' : 'ssh-login',
+        connection,
+        host: 'test',
+        port: 22,
+        user: 'git',
+        packet: Buffer.from(packet).toString('base64'),
+      }),
+    );
+  }
+  it('only accepts imports on forwarded sockets and cancels pending approval on close', async () => {
+    const { packet } = fixture();
+    await send(packet);
+    assert.deepEqual(replies[0], Buffer.from([5]));
+    const shown = nextDialog();
+    const pending = send(packet, 1);
+    await shown;
+    assert.match(document.body.textContent, /import test/);
+    await agent(JSON.stringify({ type: 'ssh-forward-close', connection: 1 }));
+    await pending;
+    assert.deepEqual(replies[1], Buffer.from([5]));
+    assert.equal(document.querySelector('dialog'), null);
+    assert.deepEqual(await listImportedKeys(), []);
+  });
+  it('requires one-use approval for imported-only login and signs the original authentication data', async () => {
+    const source = fixture();
+    const key = await prepareImportedKey(source.packet);
+    await saveImportedKey(key, controller.signal);
+    await send(new Uint8Array([11]));
+    const list = new Reader(replies[0]);
+    assert.equal(list.byte(), 12);
+    assert.equal(list.uint32(), 1);
+    assert.deepEqual(list.string(), key.blob);
+    const data = boundAuth(key.blob, undefined, undefined, 'git', 'ssh-ed25519');
+    const shown = nextDialog();
+    const pending = send(new Uint8Array([13, ...sshString(key.blob), ...sshString(data), 0, 0, 0, 0]));
+    await shown;
+    const buttons = Array.from(document.querySelectorAll('button'));
+    assert.deepEqual(
+      buttons.map((button) => button.textContent),
+      ['Deny', 'Allow once'],
+    );
+    buttons[1].click();
+    await pending;
+    const response = new Reader(replies[1]);
+    assert.equal(response.byte(), 14);
+    const signature = new Reader(response.string());
+    assert.equal(signature.text(), 'ssh-ed25519');
+    assert.ok(verify(null, data, source.publicKey, signature.string()));
   });
 });

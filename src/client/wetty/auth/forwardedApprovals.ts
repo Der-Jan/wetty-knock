@@ -57,6 +57,10 @@ export class ForwardedApprovals {
     return state;
   }
 
+  connectionSignal(id: string): AbortSignal {
+    return this.connection(id).controller.signal;
+  }
+
   close(id: unknown): void {
     if (typeof id !== 'string' || !id.length || id.length > 64) return;
     this.connections.get(id)?.controller.abort();

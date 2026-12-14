@@ -57,7 +57,7 @@ impl CommandConfig {
                     "-o".into(),
                     "PubkeyAuthentication=unbound".into(),
                     "-o".into(),
-                    "PubkeyAcceptedAlgorithms=rsa-sha2-256".into(),
+                    "PubkeyAcceptedAlgorithms=rsa-sha2-256,rsa-sha2-512,ssh-ed25519".into(),
                     "-o".into(),
                     format!(
                         "ForwardAgent={}",
