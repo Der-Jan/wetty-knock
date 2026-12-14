@@ -10,6 +10,7 @@
 - [Automatic Login](./auto-login.md)
 - [Downloading Files](./downloading-files.md)
 - [Development Docs](./development.md)
+- [WeTTY Knock Rust migration assessment](./rust-migration.md)
 
 ## API
 
