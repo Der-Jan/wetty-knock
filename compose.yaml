@@ -1,6 +1,6 @@
 services:
   wetty:
-    image: ghcr.io/der-jan/wetty-knock:5.0.0-knock.1
+    image: ghcr.io/der-jan/wetty-knock:5.1.0-knock.1
     # Trust the bundled SSH server's host key, then start WeTTY.
     entrypoint:
       - '/bin/sh'
