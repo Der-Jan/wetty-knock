@@ -20,6 +20,7 @@ import {
 
 import { answerHostRequest } from './auth/hostSession';
 import { loginAgent } from './auth/login';
+import { clipboardProbe } from './clipboardImage';
 
 export type TransportMode = 'auto' | 'websocket' | 'sse';
 
@@ -143,10 +144,11 @@ function openWebSocket(url: string, env: TransportEnvironment, handlers: Channel
   const socket = new env.WebSocket(url);
   socket.binaryType = 'arraybuffer';
   const lifetime = new AbortController();
-  const sendAgent = (message: string) => {
+  const sendText = (message: string) => {
     if (!closed && socket.readyState === env.WebSocket.OPEN) socket.send(message);
   };
-  const login = loginAgent(sendAgent, lifetime.signal);
+  const clipboard = clipboardProbe(sendText, lifetime.signal);
+  const login = loginAgent(sendText, lifetime.signal);
   const decoder = new TextDecoder();
   socket.addEventListener('open', () => {
     if (closed) return;
@@ -156,8 +158,12 @@ function openWebSocket(url: string, env: TransportEnvironment, handlers: Channel
   socket.addEventListener('message', (event: MessageEvent<unknown>) => {
     if (closed) return;
     if (typeof event.data === 'string') {
+      if (/"type"\s*:\s*"clipboard-/.test(event.data)) {
+        clipboard(event.data);
+        return;
+      }
       if (/"type"\s*:\s*"ssh-host"/.test(event.data)) {
-        void answerHostRequest(event.data, sendAgent, lifetime.signal).catch(() => {
+        void answerHostRequest(event.data, sendText, lifetime.signal).catch(() => {
           socket.close();
         });
         return;

@@ -5,6 +5,8 @@
 //! pings every `ping_interval` and drops a browser that stays silent for
 //! `ping_timeout` past that.
 
+mod clipboard;
+
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -45,7 +47,7 @@ enum End {
     Shutdown,
 }
 
-async fn run(socket: WebSocket, state: Arc<AppState>, mut connection: Connection) {
+async fn run(mut socket: WebSocket, state: Arc<AppState>, mut connection: Connection) {
     let ssh = state.sessions().ssh();
     let mut agent = if ssh.auth == "browser-key" {
         let Ok(agent) = Agent::bind(ssh.browser_agent_forwarding, ssh.host_helper.is_some()) else {
@@ -60,6 +62,7 @@ async fn run(socket: WebSocket, state: Arc<AppState>, mut connection: Connection
     };
     let terminals = state.terminals();
     let (interval, timeout) = (terminals.ping_interval(), terminals.ping_timeout());
+    let mut clipboard = clipboard::Clipboard::enable(&mut socket).await;
     let Session { inbox, mut outbox } = start(&state, connection);
     let (mut sink, mut stream) = socket.split();
 
@@ -85,25 +88,33 @@ async fn run(socket: WebSocket, state: Arc<AppState>, mut connection: Connection
                 }
             }
             message = stream.next() => {
+                last_heard = Instant::now();
                 let event = match message {
                     Some(Ok(Message::Binary(bytes))) => ClientEvent::input(bytes.into()),
                     Some(Ok(Message::Text(text))) => {
+                        if let Some(probe) = &mut clipboard
+                            && text.starts_with(r#"{"type":"clipboard-image","#)
+                        {
+                            if let Some(reply) = probe.receive(&text).await
+                                && sink.send(Message::Text(reply.into())).await.is_err()
+                            {
+                                break End::BrowserGone;
+                            }
+                            continue;
+                        }
                         let event = ClientEvent::control(text.as_bytes());
                         if event.is_none() && let Some(agent) = &mut agent {
                             agent.answer(&text);
-                            last_heard = Instant::now();
                             continue;
                         }
                         event
                     },
                     // axum answers pings itself; any frame shows the browser is there.
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
-                        last_heard = Instant::now();
                         continue;
                     }
                     Some(Ok(Message::Close(_)) | Err(_)) | None => break End::BrowserGone,
                 };
-                last_heard = Instant::now();
                 match deliver(&inbox, event) {
                     Delivery::Ended => break End::SessionOver,
                     Delivery::Invalid => tracing::debug!("ignoring an invalid message"),
