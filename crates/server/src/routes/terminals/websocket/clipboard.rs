@@ -3,12 +3,18 @@
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
+mod cleanup;
+
+pub(crate) use cleanup::start_cleanup;
+
+const RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
 const MOUNT: &str = "/uploads";
 const SESSION_FILES: usize = 100;
 const SESSION_LIMIT: usize = 50 * 1024 * 1024;
@@ -22,7 +28,11 @@ struct Chunk<'a> {
     data: &'a str,
 }
 
-struct Image(PathBuf);
+struct Image {
+    path: PathBuf,
+    saved_at: Instant,
+    size: usize,
+}
 
 impl Image {
     fn save(data: &[u8], directory: &Path, mode: u32) -> io::Result<Self> {
@@ -42,7 +52,11 @@ impl Image {
             .create_new(true)
             .mode(mode)
             .open(&path)?;
-        let image = Self(path);
+        let image = Self {
+            path,
+            saved_at: Instant::now(),
+            size: data.len(),
+        };
         file.write_all(data)?;
         Ok(image)
     }
@@ -50,7 +64,7 @@ impl Image {
 
 impl Drop for Image {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -75,12 +89,29 @@ fn valid_host_path(path: &Path) -> bool {
             .any(u8::is_ascii_control)
 }
 
+fn configured_host_path() -> Option<PathBuf> {
+    std::env::var("WETTY_UPLOAD_HOST_PATH")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
 impl Clipboard {
+    pub(super) fn expire(&mut self, now: Instant) {
+        self.saved.retain(|image| {
+            if now.duration_since(image.saved_at) < RETENTION {
+                return true;
+            }
+            self.saved_bytes = self.saved_bytes.saturating_sub(image.size);
+            false
+        });
+        if self.saved.is_empty() && self.buffer.is_empty() {
+            self.slot = None;
+        }
+    }
+
     pub(super) async fn enable(socket: &mut WebSocket) -> Option<Self> {
-        let host_path = std::env::var("WETTY_UPLOAD_HOST_PATH")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from);
+        let host_path = configured_host_path();
         if let Some(path) = &host_path {
             if !valid_host_path(path) || !Path::new(MOUNT).is_dir() {
                 tracing::warn!(
@@ -148,7 +179,7 @@ impl Clipboard {
                 tokio::task::spawn_blocking(move || Image::save(&data, Path::new(directory), mode))
                     .await
         {
-            return Some(self.receipt(image, size));
+            return Some(self.receipt(image));
         }
         if self.saved.is_empty() {
             self.slot = None;
@@ -156,14 +187,15 @@ impl Clipboard {
         Some(r#"{"type":"clipboard-error"}"#.into())
     }
 
-    fn receipt(&mut self, image: Image, size: usize) -> String {
+    fn receipt(&mut self, image: Image) -> String {
+        let size = image.size;
         let response = if let Some(host_path) = &self.host_path {
-            let filename = image.0.file_name().expect("generated image filename");
+            let filename = image.path.file_name().expect("generated image filename");
             self.saved_bytes += size;
             serde_json::json!({"type":"clipboard-uploaded","path":host_path.join(filename),"size":size})
         } else {
             self.saved.clear();
-            serde_json::json!({"type":"clipboard-saved","path":image.0,"size":size})
+            serde_json::json!({"type":"clipboard-saved","path":image.path,"size":size})
         };
         self.saved.push(image);
         response.to_string()
@@ -196,9 +228,9 @@ mod tests {
         let mut paths = Vec::new();
         for _ in 0..2 {
             let image = Image::save(b"\xff\xd8\xff", Path::new("/tmp"), 0o600).expect("image");
-            let local = image.0.clone();
+            let local = image.path.clone();
             let reply: serde_json::Value =
-                serde_json::from_str(&clipboard.receipt(image, 3)).expect("receipt");
+                serde_json::from_str(&clipboard.receipt(image)).expect("receipt");
             assert_eq!(reply["type"], "clipboard-uploaded");
             assert_eq!(
                 Path::new(reply["path"].as_str().expect("path")),
@@ -209,6 +241,33 @@ mod tests {
         assert!(paths.iter().all(|p| p.exists()));
         drop(clipboard);
         assert!(paths.iter().all(|p| !p.exists()));
+    }
+
+    #[test]
+    fn open_session_expires_only_old_images_and_reclaims_quota() {
+        let mut clipboard = Clipboard {
+            host_path: Some("/home/test/images".into()),
+            slot: Some(SLOTS.try_acquire().expect("slot")),
+            ..Clipboard::default()
+        };
+        let old = Image::save(b"\xff\xd8\xff", Path::new("/tmp"), 0o600).expect("image");
+        let later = old.saved_at + Duration::from_secs(30);
+        let mut recent = Image::save(b"\xff\xd8\xff", Path::new("/tmp"), 0o600).expect("image");
+        recent.saved_at = later;
+        let old_path = old.path.clone();
+        let recent_path = recent.path.clone();
+        let expiry = old.saved_at + RETENTION;
+        clipboard.receipt(old);
+        clipboard.receipt(recent);
+        clipboard.expire(expiry);
+        assert!(!old_path.exists());
+        assert!(recent_path.exists());
+        assert_eq!(clipboard.saved_bytes, 3);
+        assert!(clipboard.slot.is_some());
+        clipboard.expire(later + RETENTION);
+        assert!(!recent_path.exists());
+        assert_eq!(clipboard.saved_bytes, 0);
+        assert!(clipboard.slot.is_none());
     }
 
     #[tokio::test]
@@ -241,7 +300,7 @@ mod tests {
             .receive(&frame(8, data.len(), &data[8..]))
             .await
             .expect("receipt");
-        let path = clipboard.saved.last().expect("file").0.clone();
+        let path = clipboard.saved.last().expect("file").path.clone();
         assert!(reply.contains("clipboard-saved"));
         assert_eq!(std::fs::read(&path).expect("read"), data);
         assert_eq!(
@@ -253,7 +312,7 @@ mod tests {
             .await
             .expect("receipt");
         assert!(!path.exists());
-        let replacement = clipboard.saved.last().expect("file").0.clone();
+        let replacement = clipboard.saved.last().expect("file").path.clone();
         drop(clipboard);
         assert!(!replacement.exists());
     }

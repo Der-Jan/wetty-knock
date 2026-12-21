@@ -62,8 +62,12 @@ group and mode to that group and `2770`, and add its numeric GID to the WeTTY se
 Paste a PNG or JPEG in the terminal. WeTTY inserts the host path and generated filename
 without pressing Enter. The browser sends no image data to the SSH session. Up to four sessions
 can hold uploads, each limited to 100 images or 50 MiB, with a 5 MiB limit per image.
-Copy files you want to keep before disconnecting. WeTTY removes them when the WebSocket
-closes. An abrupt container stop may leave files in the directory.
+Copy files you want to keep elsewhere. WeTTY deletes each upload when the WebSocket
+closes or after 24 hours, whichever comes first. Expired images free up session quota.
+At startup and every five minutes, WeTTY also checks the upload directory for files
+left by an interrupted session. It removes only regular files matching the generated
+upload names that were last modified at least 24 hours ago. It skips subdirectories
+and symbolic links. Copies made by applications such as Codex are outside this cleanup.
 
 This setting takes precedence over `WETTY_CLIPBOARD_TEST`. Leave both variables unset
 to disable clipboard image uploads.

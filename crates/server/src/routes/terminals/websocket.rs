@@ -6,6 +6,7 @@
 //! `ping_timeout` past that.
 
 mod clipboard;
+pub(crate) use clipboard::start_cleanup;
 
 use std::sync::Arc;
 
@@ -110,9 +111,7 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>, mut connection: Connec
                         event
                     },
                     // axum answers pings itself; any frame shows the browser is there.
-                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
-                        continue;
-                    }
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                     Some(Ok(Message::Close(_)) | Err(_)) | None => break End::BrowserGone,
                 };
                 match deliver(&inbox, event) {
@@ -122,6 +121,9 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>, mut connection: Connec
                 }
             }
             _ = ping.tick() => {
+                if let Some(uploads) = &mut clipboard {
+                    uploads.expire(std::time::Instant::now());
+                }
                 if last_heard.elapsed() > interval + timeout {
                     break End::Silent;
                 }

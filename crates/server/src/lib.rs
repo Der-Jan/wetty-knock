@@ -62,6 +62,7 @@ pub async fn start(config: StartConfig) -> Result<Running, Error> {
     let local_addr = listener.local_addr();
 
     let (trigger, shutdown) = Shutdown::new();
+    routes::terminals::websocket::start_cleanup(shutdown.clone());
     let state = state::AppState::new(
         services::sessions::SessionService::new(commands, running_as_root()),
         routes::pages::Page::new(&server.base, &server.title, server.transport, server.assets),
