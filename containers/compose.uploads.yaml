@@ -1,0 +1,11 @@
+# Optional override for an SSH host that shares the Docker host's filesystem.
+services:
+  wetty:
+    environment:
+      WETTY_UPLOAD_HOST_PATH: ${WETTY_UPLOAD_HOST_PATH:?Set an absolute upload directory}
+    volumes:
+      - type: bind
+        source: ${WETTY_UPLOAD_HOST_PATH:?Set an absolute upload directory}
+        target: /uploads
+        bind:
+          create_host_path: false

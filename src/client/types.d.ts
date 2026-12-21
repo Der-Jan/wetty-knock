@@ -5,6 +5,7 @@ declare module '*.scss' {
 
 interface WettyTerminalControlTarget {
   focus(): void;
+  paste?(data: string): void;
   input(data: string, wasUserInput?: boolean): void;
 }
 
