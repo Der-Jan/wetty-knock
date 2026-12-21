@@ -1,5 +1,6 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { ImageAddon } from '@xterm/addon-image';
+import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
@@ -27,6 +28,8 @@ export class Term extends Terminal {
 
   constructor(socket: Transport, notifier: Notifier) {
     super({ allowProposedApi: true });
+    this.loadAddon(new Unicode11Addon());
+    this.unicode.activeVersion = '11';
     this.socket = socket;
     this.fitAddon = new FitAddon();
     this.loadAddon(this.fitAddon);
