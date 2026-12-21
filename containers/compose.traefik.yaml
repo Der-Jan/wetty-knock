@@ -6,7 +6,7 @@
 
 services:
   wetty:
-    image: ghcr.io/der-jan/wetty-knock:5.1.0-knock.4
+    image: ghcr.io/der-jan/wetty-knock:5.1.0-knock.5
     command:
       - --base=/
       - --ssh-host=ssh.example.com

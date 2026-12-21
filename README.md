@@ -52,7 +52,7 @@ authentication attempt limit may prevent SSH from trying every key or reaching p
 
 ## Docker releases
 
-Use `ghcr.io/der-jan/wetty-knock:5.1.0-knock.4` on Linux AMD64. The
+Use `ghcr.io/der-jan/wetty-knock:5.1.0-knock.5` on Linux AMD64. The
 [Traefik Compose example](containers/compose.traefik.yaml) uses that image. Set the SSH target and allowed browser
 origin for your test server. A TLS deployment needs the HTTPS origin.
 
