@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { expect } from 'chai';
 import { buildSync } from 'esbuild';
 import { JSDOM } from 'jsdom';
+import { version } from '../../../package.json';
 import { defaultOptions } from './xterm_defaults';
 
 const indexHtml = readFileSync(new URL('../../assets/xterm_config/index.html', import.meta.url), 'utf8');
@@ -131,6 +132,12 @@ describe('bundled xterm configuration editor', () => {
 
     expect(bellSound).to.be.a('string');
     expect(bellSound).to.have.length(638);
+  });
+
+  it('shows the package version in the settings footer', () => {
+    const { dom } = createEditorDocument();
+    expect(dom.window.document.querySelector('footer')?.textContent).to.equal(`WeTTY Knock ${version}`);
+    dom.window.close();
   });
 
   it('round-trips built-page options at root and non-root editor paths', () => {
